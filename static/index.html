@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API Key Tester</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #172033;
+      background: #f3f6fb;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(1050px, calc(100% - 32px)); margin: 42px auto; }
+    h1 { margin: 0 0 7px; font-size: 30px; letter-spacing: -.04em; }
+    .subtitle { color: #667085; margin: 0 0 26px; }
+    .panel, .card {
+      background: #fff;
+      border: 1px solid #e3e8f0;
+      border-radius: 14px;
+      box-shadow: 0 5px 18px #17203308;
+    }
+    .panel { padding: 20px; margin-bottom: 18px; }
+    .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    h2 { font-size: 16px; margin: 0; }
+    button {
+      background: #315ee8;
+      color: white;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 15px;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:hover { background: #244bc4; }
+    button:disabled { opacity: .55; cursor: wait; }
+    button.secondary { color: #344054; background: #eef1f6; }
+    textarea {
+      width: 100%;
+      min-height: 82px;
+      resize: vertical;
+      margin: 16px 0 18px;
+      padding: 11px 12px;
+      border: 1px solid #d6dce7;
+      border-radius: 8px;
+      font: inherit;
+      line-height: 1.5;
+    }
+    table { border-collapse: collapse; width: 100%; text-align: left; }
+    th, td { padding: 11px 9px; border-top: 1px solid #edf0f5; }
+    th { color: #667085; font-size: 12px; font-weight: 650; }
+    td { font-size: 14px; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card { padding: 18px; min-width: 0; }
+    .card-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .card h2 { text-transform: capitalize; }
+    .badge { display: inline-block; border-radius: 999px; padding: 4px 9px; background: #f0f2f5; color: #667085; font-size: 12px; font-weight: 700; }
+    .badge.testing { background: #fff3d6; color: #9a6700; }
+    .badge.ok { background: #dcf7e8; color: #147d43; }
+    .badge.fail { background: #ffe4e4; color: #b42318; }
+    .numbers { color: #667085; font-size: 13px; margin: 15px 0; }
+    .preview, .error, .rate-limits { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+    .preview { margin: 0 0 12px; }
+    .error { color: #b42318; white-space: pre-wrap; }
+    .rate-limits { color: #667085; margin-top: 12px; }
+    audio { display: block; width: 100%; margin-top: 12px; }
+    .key-status { color: #667085; font-size: 12px; margin-top: 17px; }
+    @media (max-width: 760px) {
+      main { margin-top: 24px; }
+      .cards { grid-template-columns: 1fr; }
+      th, td { padding: 9px 5px; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>API Key Tester</h1>
+    <p class="subtitle">Check provider connectivity and compare response times. Keys stay on this server.</p>
+
+    <section class="panel">
+      <div class="panel-heading">
+        <h2>Test summary</h2>
+        <div>
+          <button id="test-all">Test all</button>
+          <button id="copy-results" class="secondary">Copy results</button>
+        </div>
+      </div>
+      <textarea id="test-text" aria-label="Shared test text">Hey Boss, I just finished checking your schedule. You have a meeting at three, and then nothing until evening. Want me to set a reminder?</textarea>
+      <table>
+        <thead><tr><th>Provider</th><th>Status</th><th>First byte</th><th>Total</th></tr></thead>
+        <tbody id="results"></tbody>
+      </table>
+      <div class="key-status" id="key-status">Checking configured keys…</div>
+    </section>
+
+    <section class="cards" id="cards"></section>
+  </main>
+  <script>
+    const providers = [
+      { id: "gemini", label: "Gemini Live" },
+      { id: "elevenlabs", label: "ElevenLabs" },
+      { id: "nvidia", label: "NVIDIA" },
+    ];
+    const states = Object.fromEntries(providers.map(({ id }) => [id, null]));
+    const results = document.querySelector("#results");
+    const cards = document.querySelector("#cards");
+    const testAllButton = document.querySelector("#test-all");
+    let activeTest = false;
+    let testAllInProgress = false;
+
+    function render() {
+      results.innerHTML = "";
+      cards.innerHTML = "";
+      testAllButton.disabled = activeTest || testAllInProgress;
+      document.querySelector("#copy-results").disabled = activeTest || testAllInProgress;
+      for (const provider of providers) {
+        const result = states[provider.id];
+        const state = result === null ? "idle" : result.testing ? "testing" : result.ok ? "OK" : "FAIL";
+        const badgeClass = state === "OK" ? "ok" : state === "FAIL" ? "fail" : state;
+        const firstByte = result?.firstByteMs == null ? "—" : `${result.firstByteMs} ms`;
+        const total = result?.totalMs == null ? "—" : `${result.totalMs} ms`;
+        results.insertAdjacentHTML("beforeend", `
+          <tr><td>${provider.label}</td><td><span class="badge ${badgeClass}">${state}</span></td>
+          <td>${firstByte}</td><td>${total}</td></tr>`);
+        const rateLimits = result?.rateLimitHeaders && Object.keys(result.rateLimitHeaders).length
+          ? `<div class="rate-limits">${escapeHtml(Object.entries(result.rateLimitHeaders).map(([key, value]) => `${key}: ${value}`).join(" · "))}</div>`
+          : "";
+        const audio = result?.audioBase64
+          ? `<audio controls preload="none" src="data:${result.audioMime};base64,${result.audioBase64}"></audio>`
+          : "";
+        cards.insertAdjacentHTML("beforeend", `
+          <article class="card">
+            <div class="card-heading"><h2>${provider.label}</h2><span class="badge ${badgeClass}">${state}</span></div>
+            <div class="numbers">First byte: ${firstByte} &nbsp;·&nbsp; Total: ${total}${result?.httpStatus ? ` &nbsp;·&nbsp; HTTP ${result.httpStatus}` : ""}</div>
+            <p class="preview">${escapeHtml(result?.preview || "")}</p>
+            ${result?.error ? `<p class="error">${escapeHtml(result.error)}</p>` : ""}
+            ${rateLimits}${audio}
+            <button data-provider="${provider.id}" ${activeTest || testAllInProgress ? "disabled" : ""}>Test</button>
+          </article>`);
+      }
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      })[char]);
+    }
+
+    async function runTest(id) {
+      if (activeTest) return;
+      activeTest = true;
+      states[id] = { testing: true };
+      render();
+      try {
+        const response = await fetch(`/api/test/${id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: document.querySelector("#test-text").value }),
+        });
+        const result = await response.json();
+        states[id] = { ...result, testing: false };
+      } catch (error) {
+        states[id] = { ok: false, error: `Request failed: ${error.message}`, testing: false };
+      }
+      activeTest = false;
+      render();
+    }
+
+    cards.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-provider]");
+      if (button) runTest(button.dataset.provider);
+    });
+    testAllButton.addEventListener("click", async () => {
+      if (activeTest || testAllInProgress) return;
+      testAllInProgress = true;
+      render();
+      for (const { id } of providers) await runTest(id);
+      testAllInProgress = false;
+      render();
+    });
+    document.querySelector("#copy-results").addEventListener("click", async () => {
+      const lines = ["Provider\tStatus\tFirst byte ms\tTotal ms"];
+      for (const { id, label } of providers) {
+        const result = states[id];
+        const state = result === null ? "idle" : result.testing ? "testing" : result.ok ? "OK" : "FAIL";
+        lines.push(`${label}\t${state}\t${result?.firstByteMs ?? "—"}\t${result?.totalMs ?? "—"}`);
+      }
+      await navigator.clipboard.writeText(lines.join("\n"));
+    });
+
+    render();
+    fetch("/api/status")
+      .then((response) => response.json())
+      .then((status) => {
+        document.querySelector("#key-status").textContent = Object.entries(status)
+          .map(([name, value]) => `${name}: ${value}`).join(" · ");
+      })
+      .catch(() => {
+        document.querySelector("#key-status").textContent = "Could not load API key status.";
+      });
+  </script>
+</body>
+</html>
